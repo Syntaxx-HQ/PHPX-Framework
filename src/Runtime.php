@@ -17,6 +17,9 @@ class Runtime
 
     public static function createRoot($element): self
     {
+        // Initialize VRZNO context
+        \Syntaxx\PHPX\Framework\Core\VrznoContext::initialize();
+
         self::$currentRoot = new self($element);
         $GLOBALS['__PHPX_ROOT__'] = self::$currentRoot;
         return self::$currentRoot;
@@ -27,30 +30,46 @@ class Runtime
         $this->rootElement = $element;
     }
 
+    private static $previousVNode = null;
+
     public function render($component)
     {
         self::$currentComponent = $component;
         $GLOBALS['__PHPX_COMPONENT__'] = $component;
         self::$hookIndex = 0; // Reset hook index for new render
         self::$currentComponentId = spl_object_hash($component);
-        
-        // Debug: Log the component being rendered
-        //var_dump("Rendering component:", $component);
-        
-        // Clear the root element
-        $this->rootElement->innerHTML = '';
 
-        // Render the component tree
-        $html = $this->renderComponentToString($component);
+        echo "🔵 RENDER START - Component type: " . (is_object($component) ? get_class($component) : gettype($component));
 
-        // Update the DOM using vrzno_eval
-        $escapedHtml = json_encode($html);
-        $elementId = $this->rootElement->id;
-        $jsCode = "document.getElementById('{$elementId}').innerHTML = {$escapedHtml};";
-        vrzno_eval($jsCode);
+        // FULL VIRTUAL DOM RENDERING
+        try {
+            echo "🔵 Building VNode tree...";
 
-        // Bind event handlers
-        $this->bindEventHandlers();
+            // Build VNode tree from component
+            $newVNode = \Syntaxx\PHPX\Framework\VirtualDOM\VNodeBuilder::build($component);
+
+            echo "🔵 VNode built: type=" . $newVNode->type . ", children=" . count($newVNode->children);
+
+            echo "🔵 Starting reconciliation...";
+
+            // Reconcile with previous VNode using Virtual DOM
+            \Syntaxx\PHPX\Framework\Reconciler\SimpleReconciler::reconcile(
+                $this->rootElement,
+                $newVNode,
+                self::$previousVNode
+            );
+
+            echo "🔵 Reconciliation complete!";
+
+            // Store for next render
+            self::$previousVNode = $newVNode;
+
+            echo "✅ RENDER COMPLETE - Virtual DOM SUCCESS!";
+        } catch (\Exception $e) {
+            echo "❌ Virtual DOM ERROR: " . $e->getMessage();
+            echo "❌ Stack trace: " . $e->getTraceAsString();
+            throw $e; // Re-throw to see in console
+        }
     }
 
     private function bindEventHandlers()
@@ -225,6 +244,16 @@ class Runtime
     public static function getCurrentComponentFunction()
     {
         return self::$currentComponentFunction;
+    }
+
+    public static function setCurrentComponentFunction($function)
+    {
+        self::$currentComponentFunction = $function;
+    }
+
+    public static function registerEventHandler(string $handlerId, array $mapping): void
+    {
+        self::$handlerMappings[$handlerId] = $mapping;
     }
 
     public static function registerComponent(string $name, callable $component): void
