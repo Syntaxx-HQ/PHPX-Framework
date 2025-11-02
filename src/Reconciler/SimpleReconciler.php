@@ -75,6 +75,7 @@ class SimpleReconciler {
         foreach ($vnode->props as $key => $value) {
             if (str_starts_with($key, 'on') && is_callable($value)) {
                 $eventHandlers[$key] = $value;
+                echo "🔸 Found event handler: {$key} on {$vnode->type}";
             }
         }
 
@@ -83,6 +84,7 @@ class SimpleReconciler {
             // Generate unique element ID
             $elementId = uniqid('el_');
             $element->setAttribute('data-phpx-id', $elementId);
+            echo "🔸 Binding " . count($eventHandlers) . " handlers to element ID: {$elementId}";
 
             // Store handlers in map
             self::$eventHandlerMap[$elementId] = [];
@@ -95,16 +97,21 @@ class SimpleReconciler {
 
                 // Add listener ONCE that looks up current handler
                 $element->addEventListener($eventType, function($event) use ($elementId, $eventType) {
+                    echo "🔥 Event fired: {$eventType} on element {$elementId}";
                     try {
                         // Look up CURRENT handler from map
                         if (isset(self::$eventHandlerMap[$elementId][$eventType])) {
+                            echo "🔥 Handler found in map, executing...";
                             $currentHandler = self::$eventHandlerMap[$elementId][$eventType];
                             $currentHandler($event);
+                            echo "🔥 Handler execution complete!";
 
                             // Trigger re-render
                             if (isset($GLOBALS['__PHPX_ROOT__'])) {
                                 $GLOBALS['__PHPX_ROOT__']->render($GLOBALS['__PHPX_COMPONENT__']);
                             }
+                        } else {
+                            echo "❌ Handler NOT found in map for {$elementId} / {$eventType}";
                         }
                     } catch (\Exception $e) {
                         echo "Error executing handler: " . $e->getMessage();
