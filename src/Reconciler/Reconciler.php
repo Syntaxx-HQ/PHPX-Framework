@@ -3,6 +3,7 @@
 namespace Syntaxx\PHPX\Framework\Reconciler;
 
 use Syntaxx\PHPX\Framework\Commit\DomProps;
+use Syntaxx\PHPX\Framework\Environment;
 use Syntaxx\PHPX\Framework\Fiber\FiberNode;
 use Syntaxx\PHPX\Framework\Hooks\HookManager;
 use Syntaxx\PHPX\Framework\Hooks\Ref;
@@ -37,6 +38,11 @@ final class Reconciler
     private bool $rendering = false;
     private bool $dirty = false;
 
+    /** Hydration: adopt an existing (server-rendered) DOM instead of creating it. */
+    private bool $hydrating = false;
+    /** Per real-DOM-parent adoption cursors: id(parentNode) => {children,index,degraded}. */
+    private array $hydrationCursors = [];
+
     /** Optional hook invoked around the mutation phase (focus/caret preservation). */
     private $beforeCommit = null;
     private $afterCommit = null;
@@ -64,6 +70,26 @@ final class Reconciler
     {
         $this->element = VNode::normalizeOne($element);
         $this->performWork();
+    }
+
+    /**
+     * Adopt the server-rendered DOM already inside the container: bind fibers to
+     * existing nodes, wire event handlers (reusing server data-phpx-id), and only
+     * create/move nodes where the markup genuinely diverges (self-heal). After
+     * this single pass the reconciler behaves exactly like a normal render.
+     */
+    public function hydrate($element): void
+    {
+        $this->element = VNode::normalizeOne($element);
+        $this->hydrating = true;
+        $this->pushCursor($this->container);
+        try {
+            $this->performWork();
+        } finally {
+            $this->popCursor($this->container);
+            $this->hydrating = false;
+            $this->hydrationCursors = [];
+        }
     }
 
     /** Schedule a re-render (called by setState). Synchronous with re-entrancy guard. */
@@ -212,7 +238,17 @@ final class Reconciler
     {
         if ($fiber->isText) {
             if ($fiber->stateNode === null) {
-                $fiber->stateNode = $this->host->createTextNode($vnode->text);
+                $adopted = $this->hydrating ? $this->adoptNextChild($hostParent, $vnode) : null;
+                if ($adopted !== null) {
+                    $fiber->stateNode = $adopted;
+                    $fiber->isNew = false; // already in place; don't move it
+                    if ($this->host->textOf($adopted) !== $vnode->text) {
+                        $this->host->setText($adopted, $vnode->text);
+                    }
+                } else {
+                    // fresh mount, or hydration self-heal (isNew stays true -> placed)
+                    $fiber->stateNode = $this->host->createTextNode($vnode->text);
+                }
             } elseif ($fiber->text !== $vnode->text) {
                 $this->host->setText($fiber->stateNode, $vnode->text);
             }
@@ -241,30 +277,54 @@ final class Reconciler
 
         // Host element.
         $oldProps = $fiber->props;
+        $adopted = false;
         if ($fiber->stateNode === null) {
-            $fiber->stateNode = $this->host->createElement($fiber->type);
+            $existing = $this->hydrating ? $this->adoptNextChild($hostParent, $vnode) : null;
+            if ($existing !== null) {
+                $fiber->stateNode = $existing;
+                $fiber->isNew = false; // already in place; don't move it
+                $adopted = true;
+            } else {
+                // fresh mount, or hydration self-heal (isNew stays true -> placed)
+                $fiber->stateNode = $this->host->createElement($fiber->type);
+            }
             $oldProps = [];
         }
-        DomProps::apply($this->host, $fiber->stateNode, $oldProps, $vnode->props);
+
+        if ($adopted) {
+            // Trust the server markup; only wire handlers + live form state.
+            $this->applyHydrationProps($fiber->stateNode, $vnode->props);
+        } else {
+            DomProps::apply($this->host, $fiber->stateNode, $oldProps, $vnode->props);
+        }
         $fiber->props = $vnode->props;
 
-        // Wire up ref to the live node.
+        // Wire up ref to the live node (never on the server: stateNode is a string node).
         $ref = $vnode->props['ref'] ?? null;
-        if ($ref instanceof Ref) {
+        if ($ref instanceof Ref && !Environment::isServer()) {
             $ref->current = $fiber->stateNode;
         }
 
         // dangerouslySetInnerHTML marks an uncontrolled subtree (e.g. a
         // contentEditable surface): the reconciler does not diff its children;
-        // the owning component manages the inner DOM via its ref.
+        // the owning component manages the inner DOM via its ref. During
+        // hydration we must NOT rewrite it (would wipe the server content).
         $fiber->hostBoundary = array_key_exists('dangerouslySetInnerHTML', $vnode->props);
         if ($fiber->hostBoundary) {
             $fiber->children = [];
             return;
         }
 
-        $this->reconcileChildren($fiber, $vnode->children, $fiber->stateNode);
-        $this->placeChildren($fiber, $fiber->stateNode);
+        if ($this->hydrating) {
+            // Children adopt from THIS node's own existing children.
+            $this->pushCursor($fiber->stateNode);
+            $this->reconcileChildren($fiber, $vnode->children, $fiber->stateNode);
+            $this->placeChildren($fiber, $fiber->stateNode);
+            $this->popCursor($fiber->stateNode);
+        } else {
+            $this->reconcileChildren($fiber, $vnode->children, $fiber->stateNode);
+            $this->placeChildren($fiber, $fiber->stateNode);
+        }
     }
 
     /**
@@ -321,6 +381,99 @@ final class Reconciler
             } else {
                 $this->flattenHostChildren($child, $out);
             }
+        }
+    }
+
+    // ----- Hydration adoption -----
+
+    /** Snapshot the live children of a real DOM parent as an adoption cursor. */
+    private function pushCursor($parentDom): void
+    {
+        $this->hydrationCursors[spl_object_id($parentDom)] = [
+            'parent' => $parentDom,
+            'children' => $this->host->childNodesOf($parentDom),
+            'index' => 0,
+            'degraded' => false,
+        ];
+    }
+
+    /** Tear down a cursor, removing any server children the client didn't claim. */
+    private function popCursor($parentDom): void
+    {
+        $key = spl_object_id($parentDom);
+        if (!isset($this->hydrationCursors[$key])) {
+            return;
+        }
+        $cur = $this->hydrationCursors[$key];
+        $children = $cur['children'];
+        for ($i = $cur['index']; $i < count($children); $i++) {
+            $this->host->removeChild($parentDom, $children[$i]);
+        }
+        unset($this->hydrationCursors[$key]);
+    }
+
+    /**
+     * Claim the next existing child of $hostParent that matches $vnode. Returns
+     * null on miss (caller creates a fresh node — self-heal). A genuine tag/type
+     * mismatch degrades the cursor so the remaining children are recreated.
+     */
+    private function adoptNextChild($hostParent, VNode $vnode)
+    {
+        $key = spl_object_id($hostParent);
+        if (!isset($this->hydrationCursors[$key])) {
+            return null;
+        }
+        $cur = &$this->hydrationCursors[$key];
+        if ($cur['degraded']) {
+            return null;
+        }
+        $children = $cur['children'];
+        $n = count($children);
+        while ($cur['index'] < $n) {
+            $candidate = $children[$cur['index']];
+            if ($this->host->nodeMatches($candidate, $vnode)) {
+                $cur['index']++;
+                return $candidate;
+            }
+            // Defensive: skip whitespace-only text the engine didn't author.
+            if ($this->isInsignificantWhitespace($candidate)) {
+                $cur['index']++;
+                continue;
+            }
+            $cur['degraded'] = true; // recreate the rest of this parent
+            return null;
+        }
+        return null;
+    }
+
+    private function isInsignificantWhitespace($candidate): bool
+    {
+        static $textProbe = null;
+        if ($textProbe === null) {
+            $textProbe = VNode::text('');
+        }
+        if (!$this->host->nodeMatches($candidate, $textProbe)) {
+            return false;
+        }
+        return trim($this->host->textOf($candidate)) === '';
+    }
+
+    /**
+     * On adopt, trust the server's static markup: only (re)bind event handlers
+     * and set live form state. Never rewrite dangerouslySetInnerHTML.
+     */
+    private function applyHydrationProps($node, array $props): void
+    {
+        foreach ($props as $key => $value) {
+            if ($key === 'children' || $key === 'key' || $key === 'ref'
+                || $key === 'dangerouslySetInnerHTML') {
+                continue;
+            }
+            $isEvent = strncmp($key, 'on', 2) === 0 && ctype_upper($key[2] ?? 'x');
+            if ($isEvent || $key === 'value' || $key === 'checked') {
+                $this->host->setProp($node, $key, $value, null);
+            }
+            // other static attributes: trust the server-emitted markup
         }
     }
 }

@@ -124,6 +124,31 @@ final class VrznoBackend implements HostConfig
         $parent->removeChild($child);
     }
 
+    public function childNodesOf($parent): array
+    {
+        $out = [];
+        $list = $parent->childNodes;
+        $len = (int) $list->length;
+        for ($i = 0; $i < $len; $i++) {
+            $out[] = $list->item($i);
+        }
+        return $out;
+    }
+
+    public function nodeMatches($node, \Syntaxx\PHPX\Framework\VirtualDOM\VNode $vnode): bool
+    {
+        $type = (int) $node->nodeType; // 1 = element, 3 = text
+        if ($vnode->isText()) {
+            return $type === 3;
+        }
+        return $type === 1 && strtolower((string) $node->nodeName) === strtolower($vnode->type);
+    }
+
+    public function textOf($node): string
+    {
+        return (string) $node->textContent;
+    }
+
     private function styleToString($style): string
     {
         if (is_string($style)) {

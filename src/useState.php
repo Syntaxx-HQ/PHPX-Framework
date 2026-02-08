@@ -19,9 +19,9 @@ use Syntaxx\PHPX\Framework\Hooks\Ref;
 /**
  * React-style state hook. Backward-compatible signature: [$value, $setValue].
  */
-function useState($initialValue): array
+function useState($initialValue, ?string $hydrationKey = null): array
 {
-    return HookManager::useState($initialValue);
+    return HookManager::useState($initialValue, $hydrationKey);
 }
 
 /**

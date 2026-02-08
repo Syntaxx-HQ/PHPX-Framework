@@ -151,6 +151,24 @@ final class FakeDomBackend implements HostConfig
         $this->log[] = 'remove';
     }
 
+    public function childNodesOf($parent): array
+    {
+        return $parent->children;
+    }
+
+    public function nodeMatches($node, \Syntaxx\PHPX\Framework\VirtualDOM\VNode $vnode): bool
+    {
+        if ($vnode->isText()) {
+            return $node->isText;
+        }
+        return !$node->isText && strtolower($node->tag) === strtolower($vnode->type);
+    }
+
+    public function textOf($node): string
+    {
+        return $node->text;
+    }
+
     private function detach(FakeNode $child): void
     {
         if ($child->parent !== null) {

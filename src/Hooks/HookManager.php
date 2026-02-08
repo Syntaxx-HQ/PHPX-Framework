@@ -59,7 +59,7 @@ final class HookManager
         return $fiber->hooks[$index];
     }
 
-    public static function useState($initialValue): array
+    public static function useState($initialValue, ?string $hydrationKey = null): array
     {
         $top = count(self::$stack) - 1;
         $fiber = self::$stack[$top]['fiber'];
@@ -67,7 +67,15 @@ final class HookManager
         $index = self::$stack[$top]['index']++;
 
         if (!array_key_exists($index, $fiber->hooks)) {
-            $fiber->hooks[$index] = ['state' => is_callable($initialValue) ? $initialValue() : $initialValue];
+            // Seed from server-provided hydration state when a key is given and
+            // present, so the client uses the server's value (no refetch, no
+            // mismatch). Falls back to the supplied initial value otherwise.
+            if ($hydrationKey !== null && HydrationState::has($hydrationKey)) {
+                $initial = HydrationState::get($hydrationKey);
+            } else {
+                $initial = is_callable($initialValue) ? $initialValue() : $initialValue;
+            }
+            $fiber->hooks[$index] = ['state' => $initial];
         }
 
         $value = $fiber->hooks[$index]['state'];
@@ -159,6 +167,13 @@ final class HookManager
     /** Run queued effects bottom-up (children before parents), with cleanups. */
     public static function flushEffects(): void
     {
+        // Effects never run during server-side rendering — only after a real
+        // (client) commit, including the hydrate pass.
+        if (\Syntaxx\PHPX\Framework\Environment::isServer()) {
+            self::$pendingEffects = [];
+            return;
+        }
+
         $effects = self::$pendingEffects;
         self::$pendingEffects = [];
         // Children are queued after parents during render; reverse => bottom-up.

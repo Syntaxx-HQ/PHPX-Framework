@@ -49,4 +49,23 @@ interface HostConfig
 
     /** Detach $child from $parent. */
     public function removeChild($parent, $child): void;
+
+    // --- Hydration reads: used only when adopting a server-rendered DOM. ---
+
+    /**
+     * Ordered list of child node handles of $parent (elements and text nodes).
+     * Backends that never hydrate (e.g. SsrBackend) may return [].
+     *
+     * @return array<int,mixed>
+     */
+    public function childNodesOf($parent): array;
+
+    /**
+     * Whether an existing host node can be adopted for the given VNode
+     * (same tag for elements, text node for text). Used for adoption + self-heal.
+     */
+    public function nodeMatches($node, \Syntaxx\PHPX\Framework\VirtualDOM\VNode $vnode): bool;
+
+    /** Read the text content of a (text) node, for mismatch repair. */
+    public function textOf($node): string;
 }
