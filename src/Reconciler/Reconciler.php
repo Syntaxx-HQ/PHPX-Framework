@@ -84,11 +84,20 @@ final class Reconciler
         $this->hydrating = true;
         $this->pushCursor($this->container);
         try {
-            $this->performWork();
+            // Adoption pass only — do NOT flush effects here. An effect's
+            // setState would otherwise re-render while still in hydration mode,
+            // and the cursor logic would wrongly remove already-adopted nodes.
+            $this->performWork(true);
         } finally {
             $this->popCursor($this->container);
             $this->hydrating = false;
             $this->hydrationCursors = [];
+        }
+        // Now run effects + any updates they schedule as normal (non-hydrating) renders.
+        HookManager::flushEffects();
+        if ($this->dirty) {
+            $this->dirty = false;
+            $this->performWork();
         }
     }
 
@@ -105,7 +114,7 @@ final class Reconciler
         $this->performWork();
     }
 
-    private function performWork(): void
+    private function performWork(bool $hydratePass = false): void
     {
         if ($this->rootFiber === null) {
             $this->rootFiber = new FiberNode(FiberNode::ROOT);
@@ -124,9 +133,15 @@ final class Reconciler
         if (is_callable($this->afterCommit)) {
             ($this->afterCommit)();
         }
-        HookManager::flushEffects();
         $this->rendering = false;
 
+        // The hydrate() entry handles effect flushing + scheduled updates itself,
+        // after leaving hydration mode, so a re-render never runs while adopting.
+        if ($hydratePass) {
+            return;
+        }
+
+        HookManager::flushEffects();
         if ($this->dirty) {
             $this->dirty = false;
             $this->performWork();

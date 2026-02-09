@@ -57,8 +57,15 @@ final class ComponentResolver
             return self::$registry[$type];
         }
 
-        if (self::isHtmlElement($type)) {
-            return null;
+        // React convention: a Capitalized (or dotted) name is a component; a
+        // lowercase name is a host element. This means a component may be named
+        // like an HTML tag (e.g. <Nav>, <Header>, <Section>) without colliding
+        // with the lowercase element (<nav>, <header>, <section>).
+        $looksLikeComponent = $type !== ''
+            && (ctype_upper($type[0]) || strpos($type, '.') !== false);
+
+        if (!$looksLikeComponent) {
+            return null; // lowercase -> host element
         }
 
         $demo = "\\Syntaxx\\PHPX\\Demo\\{$type}";
@@ -70,6 +77,6 @@ final class ComponentResolver
             return $type;
         }
 
-        return null;
+        return null; // capitalized but undefined -> treated as a host element
     }
 }
