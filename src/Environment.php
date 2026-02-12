@@ -43,6 +43,12 @@ final class Environment
             return self::$ssrLocation ?? ['pathname' => '/', 'search' => ''];
         }
 
+        // Once client-side routing is active, the router is the source of truth
+        // (it tracks pushState/popstate without a page reload).
+        if (Router::isActive()) {
+            return Router::current();
+        }
+
         $loc = (new \Vrzno())->location;
         return [
             'pathname' => (string) $loc->pathname,
