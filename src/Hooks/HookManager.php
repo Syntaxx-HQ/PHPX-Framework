@@ -95,6 +95,50 @@ final class HookManager
         return [$value, $setValue];
     }
 
+    /**
+     * Isomorphic data hook. Returns [$data, $loading, $error].
+     *
+     * - Server: runs $fetcher synchronously, records the value (so it is
+     *   serialized into the seed blob), and returns it (no loading).
+     * - Client, key seeded by the server: returns the seeded value, no refetch.
+     * - Client, key NOT seeded (e.g. a route reached via client navigation):
+     *   returns loading, fetches once in an effect, caches the result, and
+     *   re-renders with the data.
+     *
+     * Hooks are called unconditionally (useState + useEffect every render) so the
+     * rules of hooks hold regardless of seeded/unseeded.
+     */
+    public static function useData(string $key, callable $fetcher): array
+    {
+        if (\Syntaxx\PHPX\Framework\Environment::isServer()) {
+            $value = $fetcher();
+            DataRegistry::record($key, $value);
+            return [$value, false, null];
+        }
+
+        $seeded = HydrationState::has($key);
+        [$entry, $setEntry] = self::useState(
+            $seeded
+                ? ['data' => HydrationState::get($key), 'loading' => false, 'error' => null]
+                : ['data' => null, 'loading' => true, 'error' => null]
+        );
+
+        self::useEffect(static function () use ($key, $fetcher, $setEntry, $seeded) {
+            if ($seeded) {
+                return; // server already provided the data
+            }
+            try {
+                $result = $fetcher();
+                HydrationState::set($key, $result); // cache for other components/renders
+                $setEntry(['data' => $result, 'loading' => false, 'error' => null]);
+            } catch (\Throwable $e) {
+                $setEntry(['data' => null, 'loading' => false, 'error' => $e->getMessage()]);
+            }
+        }, [$key]);
+
+        return [$entry['data'], $entry['loading'], $entry['error']];
+    }
+
     public static function useRef($initialValue): Ref
     {
         $slot = &self::slot();

@@ -2,6 +2,7 @@
 
 namespace Syntaxx\PHPX\Framework;
 
+use Syntaxx\PHPX\Framework\Hooks\DataRegistry;
 use Syntaxx\PHPX\Framework\Hooks\HydrationState;
 use Syntaxx\PHPX\Framework\Reconciler\Reconciler;
 use Syntaxx\PHPX\Framework\Reconciler\SsrBackend;
@@ -27,14 +28,33 @@ final class ServerRenderer
      */
     public static function renderToString($component, array $state = [], ?array $location = null): string
     {
+        return self::render($component, $state, $location)['html'];
+    }
+
+    /**
+     * Render to HTML and return the full seed state (explicit $state merged with
+     * everything useData() fetched during the render). Emit ['html'] into #root
+     * and ServerRenderer::stateScript(['state']) so the client hydrates with the
+     * exact data the server used.
+     *
+     * @param array<string,mixed>       $state
+     * @param array<string,string>|null $location
+     * @return array{html:string,state:array<string,mixed>}
+     */
+    public static function render($component, array $state = [], ?array $location = null): array
+    {
         return Environment::withServer($location, static function () use ($component, $state) {
+            DataRegistry::reset();
             HydrationState::seed($state);
             try {
                 $container = new SsrNode('#ssr-root');
                 $backend = new SsrBackend();
                 $reconciler = new Reconciler($backend, $container);
                 $reconciler->render($component);
-                return $backend->rootHtml($container);
+                $html = $backend->rootHtml($container);
+                // Explicit state plus everything useData() fetched this render.
+                $full = array_merge($state, DataRegistry::flush());
+                return ['html' => $html, 'state' => $full];
             } finally {
                 HydrationState::reset();
             }

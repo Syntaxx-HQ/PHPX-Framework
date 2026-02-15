@@ -52,3 +52,14 @@ function useCallback(callable $callback, array $deps): callable
 {
     return HookManager::useCallback($callback, $deps);
 }
+
+/**
+ * Isomorphic data hook. Returns [$data, $loading, $error]. The server fetches
+ * once and seeds the result into the page; the client reads the seed (no
+ * refetch) and only fetches for routes reached via client-side navigation that
+ * the server never rendered. See {@see HookManager::useData()}.
+ */
+function useData(string $key, callable $fetcher): array
+{
+    return HookManager::useData($key, $fetcher);
+}

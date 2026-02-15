@@ -31,6 +31,12 @@ final class HydrationState
         return self::$state[$key] ?? $default;
     }
 
+    /** Cache a value (e.g. data fetched on the client) for later reads. */
+    public static function set(string $key, $value): void
+    {
+        self::$state[$key] = $value;
+    }
+
     public static function reset(): void
     {
         self::$state = [];
