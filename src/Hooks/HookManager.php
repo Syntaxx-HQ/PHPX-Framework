@@ -127,12 +127,24 @@ final class HookManager
             if ($seeded) {
                 return; // server already provided the data
             }
+            $resolve = static function ($data) use ($key, $setEntry) {
+                HydrationState::set($key, $data); // cache for other components/renders
+                $setEntry(['data' => $data, 'loading' => false, 'error' => null]);
+            };
+            $reject = static function ($error) use ($setEntry) {
+                $setEntry(['data' => null, 'loading' => false, 'error' => 'fetch failed']);
+            };
             try {
                 $result = $fetcher();
-                HydrationState::set($key, $result); // cache for other components/renders
-                $setEntry(['data' => $result, 'loading' => false, 'error' => null]);
+                // A thenable (e.g. a fetch() promise) resolves asynchronously and
+                // re-renders when it settles; a plain value resolves immediately.
+                if (is_object($result)) {
+                    $result->then($resolve, $reject);
+                } else {
+                    $resolve($result);
+                }
             } catch (\Throwable $e) {
-                $setEntry(['data' => null, 'loading' => false, 'error' => $e->getMessage()]);
+                $reject($e->getMessage());
             }
         }, [$key]);
 

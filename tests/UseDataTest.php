@@ -61,6 +61,31 @@ final class UseDataTest extends TestCase
         $this->assertSame(0, $calls, 'fetcher must not run when the server seeded the value');
     }
 
+    public function testClientResolvesAThenableFetcher(): void
+    {
+        // A fetcher may return a promise (e.g. window.fetch()); useData resolves
+        // it via ->then. FakePromise resolves synchronously for the test.
+        $promise = new class('async-value') {
+            private $value;
+            public function __construct($value)
+            {
+                $this->value = $value;
+            }
+            public function then(callable $onResolve, ?callable $onReject = null)
+            {
+                $onResolve($this->value);
+                return $this;
+            }
+        };
+        $this->registerComp(static fn () => $promise);
+
+        $container = new FakeNode('#c');
+        (new Reconciler(new FakeDomBackend(), $container))->render(Component::create('D', [], []));
+
+        $this->assertSame('async-value', $container->children[0]->children[0]->text);
+        $this->assertSame('async-value', HydrationState::get('k'));
+    }
+
     public function testClientFetchesWhenNotSeeded(): void
     {
         $calls = 0;
