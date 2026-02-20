@@ -7,6 +7,7 @@ use Syntaxx\PHPX\Framework\Environment;
 use Syntaxx\PHPX\Framework\Fiber\FiberNode;
 use Syntaxx\PHPX\Framework\Hooks\HookManager;
 use Syntaxx\PHPX\Framework\Hooks\Ref;
+use Syntaxx\PHPX\Framework\Hooks\Suspension;
 use Syntaxx\PHPX\Framework\VirtualDOM\VNode;
 
 /**
@@ -127,8 +128,17 @@ final class Reconciler
             ($this->beforeCommit)();
         }
 
-        $this->reconcileChildren($this->rootFiber, [$this->element], $this->container);
-        $this->placeChildren($this->rootFiber, $this->container);
+        try {
+            $this->reconcileChildren($this->rootFiber, [$this->element], $this->container);
+            $this->placeChildren($this->rootFiber, $this->container);
+        } catch (Suspension $s) {
+            // A component suspended with no <Suspense> boundary above it. Re-render
+            // when it settles; until then, leave the existing DOM in place.
+            $self = $this;
+            $s->promise->then(static function () use ($self) {
+                $self->scheduleUpdate();
+            });
+        }
 
         if (is_callable($this->afterCommit)) {
             ($this->afterCommit)();
@@ -235,6 +245,13 @@ final class Reconciler
             return $fiber;
         }
 
+        if ($vnode->type === 'Suspense') {
+            $fiber = new FiberNode('Suspense');
+            $fiber->isComponent = true; // host-less boundary, not an element
+            $fiber->isSuspense = true;
+            return $fiber;
+        }
+
         $fiber = new FiberNode($vnode->type);
         $callable = ComponentResolver::resolve($vnode->type);
         if ($callable !== null) {
@@ -268,6 +285,11 @@ final class Reconciler
                 $this->host->setText($fiber->stateNode, $vnode->text);
             }
             $fiber->text = $vnode->text;
+            return;
+        }
+
+        if ($fiber->isSuspense) {
+            $this->buildSuspense($fiber, $vnode, $hostParent);
             return;
         }
 
@@ -397,6 +419,51 @@ final class Reconciler
                 $this->flattenHostChildren($child, $out);
             }
         }
+    }
+
+    // ----- Suspense -----
+
+    /**
+     * Build a <Suspense> boundary: try to render its children; if a descendant
+     * suspends (throws a Suspension), discard the partial subtree, render the
+     * fallback instead, and re-render once the in-flight data settles. Like
+     * components, Suspense has no host node — its children/fallback flatten into
+     * the nearest host ancestor.
+     */
+    private function buildSuspense(FiberNode $fiber, VNode $vnode, $hostParent): void
+    {
+        $self = $this;
+        $retry = static function () use ($self) {
+            $self->scheduleUpdate();
+        };
+
+        try {
+            $this->reconcileChildren($fiber, $vnode->children, $hostParent);
+            $fiber->showingFallback = false;
+        } catch (Suspension $s) {
+            $this->discardChildren($fiber, $hostParent);
+            $fiber->showingFallback = true;
+            $fallback = $vnode->props['fallback'] ?? null;
+            $this->reconcileChildren($fiber, VNode::normalizeChildren($fallback), $hostParent);
+            // Re-render (retry the children) once the data resolves or fails.
+            $s->promise->then($retry, $retry);
+        }
+    }
+
+    /** Tear down a fiber's children (cleanups + detach any host nodes). */
+    private function discardChildren(FiberNode $fiber, $hostParent): void
+    {
+        foreach ($fiber->children as $child) {
+            HookManager::runCleanups($child);
+            foreach ($child->collectHostNodes() as $node) {
+                try {
+                    $this->host->removeChild($hostParent, $node);
+                } catch (\Throwable $e) {
+                    // node was never placed; nothing to detach
+                }
+            }
+        }
+        $fiber->children = [];
     }
 
     // ----- Hydration adoption -----

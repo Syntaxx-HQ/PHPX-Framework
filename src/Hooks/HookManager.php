@@ -151,6 +151,54 @@ final class HookManager
         return [$entry['data'], $entry['loading'], $entry['error']];
     }
 
+    /**
+     * Suspense-style data: returns the value, or throws a {@see Suspension} that
+     * the nearest <Suspense> boundary catches to show a fallback. The fetch is
+     * kicked off during render and the result cached, so the component itself
+     * carries no loading state.
+     *
+     * - Server: fetch synchronously, record for the seed blob, return the value.
+     * - Client, seeded/cached: return it.
+     * - Client, not cached: start the fetch (sync value resolves immediately;
+     *   a promise suspends until it settles).
+     */
+    public static function useSuspenseData(string $key, callable $fetcher)
+    {
+        if (\Syntaxx\PHPX\Framework\Environment::isServer()) {
+            $value = $fetcher();
+            DataRegistry::record($key, $value);
+            return $value;
+        }
+
+        if (HydrationState::has($key)) {
+            return HydrationState::get($key);
+        }
+        if (SuspenseCache::isPending($key)) {
+            throw new Suspension(SuspenseCache::promise($key), $key);
+        }
+
+        $result = $fetcher();
+        if (is_object($result)) {
+            // Async: cache on settle, then suspend until it does.
+            $result->then(
+                static function ($data) use ($key) {
+                    HydrationState::set($key, $data);
+                    SuspenseCache::clear($key);
+                },
+                static function ($error) use ($key) {
+                    HydrationState::set($key, null);
+                    SuspenseCache::clear($key);
+                }
+            );
+            SuspenseCache::setPending($key, $result);
+            throw new Suspension($result, $key);
+        }
+
+        // Synchronous value: no suspense needed.
+        HydrationState::set($key, $result);
+        return $result;
+    }
+
     public static function useRef($initialValue): Ref
     {
         $slot = &self::slot();

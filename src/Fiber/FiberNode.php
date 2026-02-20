@@ -31,6 +31,11 @@ final class FiberNode
      *  after mount (used for contentEditable surfaces owned via a ref). */
     public bool $hostBoundary = false;
 
+    /** A <Suspense> boundary: renders its fallback while a child is suspended. */
+    public bool $isSuspense = false;
+    /** Whether this Suspense boundary is currently showing its fallback. */
+    public bool $showingFallback = false;
+
     /** @var array<string,mixed> */
     public array $props = [];
     public string $text = '';

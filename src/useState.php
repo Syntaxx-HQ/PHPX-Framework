@@ -63,3 +63,15 @@ function useData(string $key, callable $fetcher): array
 {
     return HookManager::useData($key, $fetcher);
 }
+
+/**
+ * Suspense data hook. Returns the value or throws a Suspension that the nearest
+ * <Suspense fallback={…}> boundary renders a fallback for — so the component
+ * carries no loading state. See {@see HookManager::useSuspenseData()}.
+ *
+ * @return mixed
+ */
+function useSuspenseData(string $key, callable $fetcher)
+{
+    return HookManager::useSuspenseData($key, $fetcher);
+}
