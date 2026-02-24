@@ -113,6 +113,11 @@ final class SsrBackend implements HostConfig
         $child->parent = null;
     }
 
+    public function removeNode($node): void
+    {
+        $this->detach($node);
+    }
+
     // Hydration reads are never used server-side.
     public function childNodesOf($parent): array
     {

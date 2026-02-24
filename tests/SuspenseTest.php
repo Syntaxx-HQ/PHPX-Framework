@@ -83,14 +83,16 @@ final class SuspenseTest extends TestCase
         $container = new FakeNode('#c');
         (new Reconciler(new FakeDomBackend(), $container))->render($this->tree());
 
-        // Boundary renders the fallback while the data is in flight.
-        $this->assertSame('fb', $container->children[0]->props['data-testid']);
-        $this->assertSame('LOADING', $container->children[0]->children[0]->text);
+        // The boundary wraps its content/fallback in a stable element; while the
+        // data is in flight, the fallback is inside it.
+        $wrapper = $container->children[0];
+        $this->assertSame('fb', $wrapper->children[0]->props['data-testid']);
+        $this->assertSame('LOADING', $wrapper->children[0]->children[0]->text);
 
         // Settle: the boundary retries and shows the real content.
         $promise->resolve('DATA');
-        $this->assertSame('facts', $container->children[0]->props['data-testid']);
-        $this->assertSame('DATA', $container->children[0]->children[0]->text);
+        $this->assertSame('facts', $container->children[0]->children[0]->props['data-testid']);
+        $this->assertSame('DATA', $container->children[0]->children[0]->children[0]->text);
     }
 
     public function testSyncDataNeverShowsFallback(): void
@@ -100,8 +102,33 @@ final class SuspenseTest extends TestCase
         $container = new FakeNode('#c');
         (new Reconciler(new FakeDomBackend(), $container))->render($this->tree());
 
-        $this->assertSame('facts', $container->children[0]->props['data-testid']);
-        $this->assertSame('SYNC', $container->children[0]->children[0]->text);
+        $this->assertSame('facts', $container->children[0]->children[0]->props['data-testid']);
+        $this->assertSame('SYNC', $container->children[0]->children[0]->children[0]->text);
+    }
+
+    public function testStreamingYieldsShellThenBoundaryThenState(): void
+    {
+        $this->registerFacts(static fn () => 'SVRDATA');
+
+        $chunks = iterator_to_array(\Syntaxx\PHPX\Framework\StreamRenderer::stream($this->tree()), false);
+
+        // Shell: the boundary placeholder + fallback, but NOT the content yet.
+        $shell = $chunks[0];
+        $this->assertSame('shell', $shell['type']);
+        $this->assertStringContainsString('data-pxs="0"', $shell['html']);
+        $this->assertStringContainsString('LOADING', $shell['html']);
+        $this->assertStringNotContainsString('SVRDATA', $shell['html']);
+
+        // Boundary 0: the real content, streamed as a later chunk.
+        $boundary = $chunks[1];
+        $this->assertSame('boundary', $boundary['type']);
+        $this->assertSame(0, $boundary['id']);
+        $this->assertStringContainsString('SVRDATA', $boundary['html']);
+
+        // Close: the data fetched while streaming is in the seed state.
+        $close = $chunks[count($chunks) - 1];
+        $this->assertSame('close', $close['type']);
+        $this->assertSame('SVRDATA', $close['state']['k']);
     }
 
     public function testServerRendersContentNotFallback(): void

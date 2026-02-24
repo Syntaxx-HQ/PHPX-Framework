@@ -124,6 +124,12 @@ final class VrznoBackend implements HostConfig
         $parent->removeChild($child);
     }
 
+    public function removeNode($node): void
+    {
+        // ChildNode.remove(): detaches from its parent, no-op if it has none.
+        $node->remove();
+    }
+
     public function childNodesOf($parent): array
     {
         $out = [];

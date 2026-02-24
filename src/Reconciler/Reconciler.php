@@ -8,6 +8,7 @@ use Syntaxx\PHPX\Framework\Fiber\FiberNode;
 use Syntaxx\PHPX\Framework\Hooks\HookManager;
 use Syntaxx\PHPX\Framework\Hooks\Ref;
 use Syntaxx\PHPX\Framework\Hooks\Suspension;
+use Syntaxx\PHPX\Framework\StreamContext;
 use Syntaxx\PHPX\Framework\VirtualDOM\VNode;
 
 /**
@@ -216,7 +217,7 @@ final class Reconciler
             if (!isset($used[spl_object_id($fiber)])) {
                 HookManager::runCleanups($fiber);
                 foreach ($fiber->collectHostNodes() as $node) {
-                    $this->host->removeChild($hostParent, $node);
+                    $this->host->removeNode($node);
                 }
             }
         }
@@ -432,19 +433,36 @@ final class Reconciler
      */
     private function buildSuspense(FiberNode $fiber, VNode $vnode, $hostParent): void
     {
+        $fallback = $vnode->props['fallback'] ?? null;
+
+        // A <Suspense> renders a stable wrapper element so the DOM structure is
+        // identical whether it shows children or fallback, and so streaming has a
+        // placeholder to reveal content into.
+        if (Environment::isServer() && StreamContext::isStreaming()) {
+            // Streaming SSR: render the fallback now, defer the children to a
+            // later chunk keyed by the wrapper id.
+            $id = StreamContext::nextId();
+            StreamContext::defer($id, $vnode->children);
+            $wrapper = new VNode('div', ['data-pxs' => (string) $id, 'class' => 'phpx-suspense'],
+                VNode::normalizeChildren($fallback));
+            $this->reconcileChildren($fiber, [$wrapper], $hostParent);
+            $fiber->showingFallback = true;
+            return;
+        }
+
         $self = $this;
         $retry = static function () use ($self) {
             $self->scheduleUpdate();
         };
-
+        $childWrapper = new VNode('div', ['class' => 'phpx-suspense'], $vnode->children);
         try {
-            $this->reconcileChildren($fiber, $vnode->children, $hostParent);
+            $this->reconcileChildren($fiber, [$childWrapper], $hostParent);
             $fiber->showingFallback = false;
         } catch (Suspension $s) {
             $this->discardChildren($fiber, $hostParent);
+            $fallbackWrapper = new VNode('div', ['class' => 'phpx-suspense'], VNode::normalizeChildren($fallback));
+            $this->reconcileChildren($fiber, [$fallbackWrapper], $hostParent);
             $fiber->showingFallback = true;
-            $fallback = $vnode->props['fallback'] ?? null;
-            $this->reconcileChildren($fiber, VNode::normalizeChildren($fallback), $hostParent);
             // Re-render (retry the children) once the data resolves or fails.
             $s->promise->then($retry, $retry);
         }
@@ -456,11 +474,7 @@ final class Reconciler
         foreach ($fiber->children as $child) {
             HookManager::runCleanups($child);
             foreach ($child->collectHostNodes() as $node) {
-                try {
-                    $this->host->removeChild($hostParent, $node);
-                } catch (\Throwable $e) {
-                    // node was never placed; nothing to detach
-                }
+                $this->host->removeNode($node);
             }
         }
         $fiber->children = [];
@@ -489,7 +503,7 @@ final class Reconciler
         $cur = $this->hydrationCursors[$key];
         $children = $cur['children'];
         for ($i = $cur['index']; $i < count($children); $i++) {
-            $this->host->removeChild($parentDom, $children[$i]);
+            $this->host->removeNode($children[$i]);
         }
         unset($this->hydrationCursors[$key]);
     }

@@ -50,6 +50,13 @@ interface HostConfig
     /** Detach $child from $parent. */
     public function removeChild($parent, $child): void;
 
+    /**
+     * Detach $node from whatever parent it currently has (a no-op if it has
+     * none). Safer than removeChild when the caller isn't certain of the parent
+     * (e.g. discarding a never-placed subtree).
+     */
+    public function removeNode($node): void;
+
     // --- Hydration reads: used only when adopting a server-rendered DOM. ---
 
     /**

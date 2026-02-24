@@ -151,6 +151,12 @@ final class FakeDomBackend implements HostConfig
         $this->log[] = 'remove';
     }
 
+    public function removeNode($node): void
+    {
+        $this->detach($node);
+        $this->log[] = 'remove';
+    }
+
     public function childNodesOf($parent): array
     {
         return $parent->children;
