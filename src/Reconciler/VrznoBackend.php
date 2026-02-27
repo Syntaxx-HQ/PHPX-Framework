@@ -41,12 +41,22 @@ final class VrznoBackend implements HostConfig
         $node->textContent = $text;
     }
 
+    /** Props whose lowercased name differs from the real DOM event name. */
+    private const EVENT_NAME_MAP = [
+        'doubleclick' => 'dblclick',
+    ];
+
+    /** Map an on* prop to its DOM event name (onClick -> click, onDoubleClick -> dblclick). */
+    public static function eventName(string $key): string
+    {
+        $name = strtolower(substr($key, 2));
+        return self::EVENT_NAME_MAP[$name] ?? $name;
+    }
+
     public function setProp($node, string $key, $value, $prev = null): void
     {
         if (strncmp($key, 'on', 2) === 0 && ctype_upper($key[2] ?? 'x')) {
-            // onClick -> click, onInput -> input, ...
-            $eventType = strtolower(substr($key, 2));
-            $this->events->bind($node, $eventType, $value);
+            $this->events->bind($node, self::eventName($key), $value);
             return;
         }
 
@@ -85,8 +95,7 @@ final class VrznoBackend implements HostConfig
     public function removeProp($node, string $key, $prev = null): void
     {
         if (strncmp($key, 'on', 2) === 0 && ctype_upper($key[2] ?? 'x')) {
-            $eventType = strtolower(substr($key, 2));
-            $this->events->unbind($node, $eventType);
+            $this->events->unbind($node, self::eventName($key));
             return;
         }
 
