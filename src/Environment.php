@@ -49,7 +49,7 @@ final class Environment
             return Router::current();
         }
 
-        $loc = (new \Vrzno())->location;
+        $loc = Browser::window()->location;
         return [
             'pathname' => (string) $loc->pathname,
             'search' => (string) $loc->search,
