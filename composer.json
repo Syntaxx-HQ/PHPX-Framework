@@ -3,6 +3,9 @@
     "description": "PHPX Framework - A modern PHP framework with JSX-like syntax support",
     "type": "library",
     "license": "MIT",
+    "require": {
+        "php": ">=8.4"
+    },
     "require-dev": {
         "phpunit/phpunit": "^10.0"
     },
