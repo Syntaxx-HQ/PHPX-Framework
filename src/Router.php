@@ -35,7 +35,7 @@ final class Router
      */
     public static function start(callable $onChange): void
     {
-        $window = new \Vrzno();
+        $window = Browser::window();
         self::$onChange = $onChange;
         self::syncFromWindow($window);
         self::$started = true;
@@ -99,7 +99,7 @@ final class Router
     /** Navigate to an internal path, pushing a history entry and re-rendering. */
     public static function navigate(string $href): void
     {
-        $window = new \Vrzno();
+        $window = Browser::window();
         $parts = explode('?', $href, 2);
         self::$current = [
             'pathname' => ($parts[0] !== '' ? $parts[0] : '/'),

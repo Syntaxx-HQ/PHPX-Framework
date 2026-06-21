@@ -34,7 +34,7 @@ class Runtime
 
     private function __construct($containerElement, bool $hydrate = false)
     {
-        $window = new \Vrzno();
+        $window = Browser::window();
         $document = $window->document;
 
         if (!$hydrate) {
@@ -91,7 +91,7 @@ class Runtime
     private static function seedFromDocument(): void
     {
         try {
-            $el = (new \Vrzno())->document->getElementById('__phpx_state__');
+            $el = Browser::document()->getElementById('__phpx_state__');
             if ($el !== null) {
                 $json = (string) $el->textContent;
                 $data = json_decode($json, true);
